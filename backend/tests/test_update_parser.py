@@ -5,6 +5,8 @@ WebSocket logs.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from bale_pv_connector.protobuf_wire import ProtobufMessage
@@ -78,6 +80,21 @@ def _build_document_message(
     msg = ProtobufMessage()
     msg.add_bytes(4, doc.serialize())
     return msg.serialize()
+
+
+def _build_contact_message() -> bytes:
+    payload = {
+        "dataType": "contact",
+        "data": {
+            "contact": {
+                "name": "Shared Person",
+                "phones": ["+989120000000", "+989120000000", "+989350000000"],
+                "emails": ["shared@example.com", "work@example.com"],
+            }
+        },
+    }
+    app = ProtobufMessage().add_string(1, json.dumps(payload))
+    return ProtobufMessage().add_bytes(7, app.serialize()).serialize()
 
 
 def _build_peer(peer_type: int, peer_id: int) -> bytes:
@@ -298,6 +315,74 @@ def test_modern_forwarded_pdf_is_not_a_reply() -> None:
     event = BalePvAdapter("test", {}).normalize_incoming_update(normalized)
     assert event["attachments"][0]["filename"] == "resume.pdf"
     assert event["text"] == "Forwarded Original sender"
+
+
+def test_shared_contact_renders_without_mutating_sender_identity() -> None:
+    update = ProtobufMessage()
+    update.add_bytes(1, _build_peer(1, 12345))
+    update.add_int32(2, 42)
+    update.add_int64(3, 1234567890)
+    update.add_int64(4, 9999)
+    update.add_bytes(5, _build_contact_message())
+    frame = _build_update_frame(BaleUpdateType.NEW_MESSAGE, update.serialize())
+    parsed = parse_ws_update(frame)
+
+    from wootify.plugins.bale_pv.connector import BalePvConnector
+    from wootify.plugins.bale_pv.adapter import BalePvAdapter
+
+    normalized = BalePvConnector._parse_raw_update(
+        {"_bale_parsed_update": parsed}, user_cache={42: "Actual Sender"}, self_user_id=7,
+    )
+    event = BalePvAdapter("test", {}).normalize_incoming_update(normalized)
+    assert event["message_id"] == "9999"
+    assert event["from_name"] == "Actual Sender"
+    assert event["sender_id"] == "42"
+    assert event["contact"] is None
+    assert event["service_notice"] is False
+    assert event["text"] == (
+        "Contact: Shared Person\n"
+        "Phones: +989120000000, +989350000000\n"
+        "Emails: shared@example.com, work@example.com"
+    )
+
+
+def test_forwarded_shared_contact_preserves_prefix_and_dedup_source_ids() -> None:
+    original_message_id = 7204090966910679320
+    reference = ProtobufMessage().add_int64(1, original_message_id)
+    header = ProtobufMessage()
+    header.add_bytes(1, reference.serialize())
+    header.add_int32(3, 794687355)
+    header.add_int64(4, 1789549649799)
+    header.add_bytes(5, _build_contact_message())
+    header.add_bytes(6, _build_peer(1, 1079353694))
+    update = _build_update_message(
+        peer_type=1, peer_id=12345, sender_uid=42, rid=9999,
+        forward_header=header.serialize(),
+    )
+    parsed = parse_ws_update(_build_update_frame(BaleUpdateType.NEW_MESSAGE, update))
+    assert parsed["message_type"] == "contact"
+
+    from wootify.plugins.bale_pv.connector import BalePvConnector
+    from wootify.plugins.bale_pv.adapter import BalePvAdapter
+
+    normalized = BalePvConnector._parse_raw_update(
+        {"_bale_parsed_update": parsed},
+        user_cache={42: "Actual Sender", 794687355: "Original Sender"},
+        self_user_id=7,
+    )
+    adapter = BalePvAdapter("test", {})
+    first = adapter.normalize_incoming_update(normalized)
+    repeated = adapter.normalize_incoming_update(normalized)
+    assert parsed["forward_from"]["forward_message_id"] == original_message_id
+    assert first["message_id"] == repeated["message_id"] == "9999"
+    assert first["sender_id"] == repeated["sender_id"] == "42"
+    assert first["from_name"] == repeated["from_name"] == "Actual Sender"
+    assert first["contact"] is None
+    assert first["text"] == repeated["text"] == (
+        "Forwarded Original Sender: Contact: Shared Person\n"
+        "Phones: +989120000000, +989350000000\n"
+        "Emails: shared@example.com, work@example.com"
+    )
 
 
 def test_parse_status_heartbeat_frame() -> None:

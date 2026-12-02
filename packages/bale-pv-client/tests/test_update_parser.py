@@ -23,6 +23,12 @@ def _build_deleted_message() -> bytes:
     return msg.serialize()
 
 
+def _build_contact_message(payload: object) -> bytes:
+    return ProtobufMessage().add_message(
+        7, ProtobufMessage().add_string(1, json.dumps(payload))
+    ).serialize()
+
+
 def _build_media_batch_frame(*, peer_id: int, records: list[tuple[int, int, str]]) -> bytes:
     """Build Web Bale field-52815 media batch with any number of photos."""
     batch = ProtobufMessage()
@@ -211,6 +217,63 @@ def test_invalid_location_does_not_create_map_link(coordinates: dict) -> None:
     parsed = _parse_message_content(message.serialize())
     assert parsed is not None
     assert parsed["message_type"] == "unsupported"
+
+
+def test_parse_shared_contact_card_with_multiple_deduplicated_values() -> None:
+    payload = {
+        "dataType": "contact",
+        "data": {
+            "contact": {
+                "name": "  Sara Shared  ",
+                "phones": [" +989120000000 ", "+989120000000", "+989350000000"],
+                "emails": ["sara@example.com", "sara@example.com", "work@example.com"],
+            }
+        },
+    }
+    update = ProtobufMessage()
+    update.add_bytes(1, Peer(1755271951).serialize())
+    update.add_int32(2, 42)
+    update.add_int64(4, 6744217007062444691)
+    update.add_bytes(5, _build_contact_message(payload))
+    wrapper = ProtobufMessage().add_bytes(BaleUpdateType.NEW_MESSAGE, update.serialize())
+    inner = ProtobufMessage().add_bytes(1, wrapper.serialize())
+    frame = ProtobufMessage().add_bytes(1, inner.serialize()).serialize()
+
+    parsed = parse_ws_update(frame)
+    assert parsed is not None
+    assert parsed["message_type"] == "contact"
+    assert parsed["text"] == (
+        "Contact: Sara Shared\n"
+        "Phones: +989120000000, +989350000000\n"
+        "Emails: sara@example.com, work@example.com"
+    )
+    assert parsed["sender_uid"] == 42
+    assert "contact" not in parsed
+
+
+@pytest.mark.parametrize("payload", [
+    {"dataType": "sender", "data": {"contact": {"name": "Wrong", "phones": [], "emails": []}}},
+    {"dataType": "contact", "data": {"contact": {"name": 42, "phones": [], "emails": []}}},
+    {"dataType": "contact", "data": {"contact": {"name": "Sara", "phones": [42], "emails": []}}},
+    {"dataType": "contact", "data": {"contact": {"name": "Sara", "phones": [], "emails": {}}}},
+    {"dataType": "contact", "data": {"contact": {"name": "", "phones": [], "emails": []}}},
+    {"dataType": "contact", "data": {"contact": None}},
+])
+def test_invalid_shared_contact_is_safe_service_notice(payload: dict) -> None:
+    from bale_pv_connector.update_parser import _parse_message_content
+
+    parsed = _parse_message_content(_build_contact_message(payload))
+    assert parsed == {"text": "", "message_type": "unsupported"}
+
+
+def test_malformed_shared_contact_json_is_safe_service_notice() -> None:
+    from bale_pv_connector.update_parser import _parse_message_content
+
+    message = ProtobufMessage().add_message(
+        7, ProtobufMessage().add_bytes(1, b"\xffnot-json")
+    )
+    parsed = _parse_message_content(message.serialize())
+    assert parsed == {"text": "", "message_type": "unsupported"}
 
 
 def test_parse_deleted_message_update() -> None:

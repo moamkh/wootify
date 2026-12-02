@@ -35,6 +35,7 @@ WebSocket Update Frame Structure:
 Message (G):
     3: deletedMessage (empty marker message)
     4: documentMessage (Document)
+    7: JSON app payload (location or shared contact)
     12: stickerMessage (StickerMessage)
     15: textMessage (TextMessage)
 
@@ -123,6 +124,50 @@ def _parse_location_message(data: bytes) -> Optional[Dict[str, Any]]:
             ),
             "message_type": "location",
         }
+    except (UnicodeDecodeError, ValueError, TypeError, AttributeError, IndexError):
+        return None
+
+
+def _parse_contact_message(data: bytes) -> Optional[Dict[str, Any]]:
+    """Decode a shared contact without exposing it as sender identity metadata."""
+    try:
+        payload_bytes = ProtobufParser(data).parse().get(1, [None])[0]
+        if not isinstance(payload_bytes, bytes):
+            return None
+        payload = json.loads(payload_bytes.decode("utf-8"))
+        if not isinstance(payload, dict) or payload.get("dataType") != "contact":
+            return None
+        app_data = payload.get("data")
+        if not isinstance(app_data, dict):
+            return None
+        contact = app_data.get("contact")
+        if not isinstance(contact, dict):
+            return None
+        name = contact.get("name")
+        phones = contact.get("phones", [])
+        emails = contact.get("emails", [])
+        if (
+            not isinstance(name, str)
+            or not isinstance(phones, list)
+            or not isinstance(emails, list)
+            or any(not isinstance(value, str) for value in (*phones, *emails))
+        ):
+            return None
+
+        def clean_values(values: List[str]) -> List[str]:
+            return list(dict.fromkeys(value for raw in values if (value := raw.strip())))
+
+        phones = clean_values(phones)
+        emails = clean_values(emails)
+        name = name.strip()
+        if not name and not phones and not emails:
+            return None
+        lines = [f"Contact: {name or 'Shared contact'}"]
+        if phones:
+            lines.append(f"Phones: {', '.join(phones)}")
+        if emails:
+            lines.append(f"Emails: {', '.join(emails)}")
+        return {"text": "\n".join(lines), "message_type": "contact"}
     except (UnicodeDecodeError, ValueError, TypeError, AttributeError, IndexError):
         return None
 
@@ -427,13 +472,13 @@ def _parse_message_content(data: bytes) -> Optional[Dict[str, Any]]:
                 "deleted": True,
             }
 
-        # Field 7 wraps a JSON app payload. Live Bale location shares encode
-        # {dataType: location, data: {location: {latitude, longitude}}} here.
-        location_bytes = fields.get(7, [None])[0]
-        if isinstance(location_bytes, bytes):
-            location = _parse_location_message(location_bytes)
-            if location:
-                return location
+        # Field 7 wraps a JSON app payload. Live Bale location and shared-contact
+        # cards use the same nested field-1 UTF-8 JSON envelope.
+        app_bytes = fields.get(7, [None])[0]
+        if isinstance(app_bytes, bytes):
+            app_content = _parse_location_message(app_bytes) or _parse_contact_message(app_bytes)
+            if app_content:
+                return app_content
 
         # Field 4 = documentMessage (media: photo, video, audio, doc, etc.)
         doc_bytes = fields.get(4, [None])[0]
@@ -468,7 +513,7 @@ def _parse_message_content(data: bytes) -> Optional[Dict[str, Any]]:
         if fields:
             # The message body exists but uses a content type we do not parse
             # (e.g. ServiceMessage for the "<name> joined Bale" notice that Bale
-            # pushes when a contact registers, contact cards, ...).
+            # pushes when a contact registers).
             # Tag it so downstream consumers can treat it as a non-displayable
             # service notice instead of posting an empty message.
             logger.info(
@@ -1224,8 +1269,9 @@ def parse_ws_update(data: bytes) -> Optional[Dict[str, Any]]:
             # (attachment + caption) is nested inside the forward header.
             if forward_info and forward_info.get("message"):
                 forwarded_content = forward_info["message"]
-                if not result.get("text"):
-                    result["text"] = forwarded_content.get("text", "")
+                if not result.get("text") and forwarded_content.get("text"):
+                    result["text"] = forwarded_content["text"]
+                    result["message_type"] = forwarded_content.get("message_type", "text")
                 if not result.get("media") and forwarded_content.get("media"):
                     result["media"] = forwarded_content["media"]
                     result["message_type"] = forwarded_content.get("message_type", "document")
