@@ -26,6 +26,7 @@ data/tmp-enterprise-smoke/
 data/bale_pv_sessions/
 data/instagram_pv_sessions/
 data/eitaa_pv_sessions/
+packages/bale-pv-client/.live_sessions/
 frontend/.vite/
 
 # AI-agent debug/diagnostic scripts (safe to delete manually)

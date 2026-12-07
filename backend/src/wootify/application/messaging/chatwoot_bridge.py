@@ -95,6 +95,8 @@ class ChatwootBridgeService:
             bool(event.get("attachments")),
         )
         instance, chatwoot_cfg, client = self._chatwoot_client_for_instance(db, instance_key)
+        if chatwoot_cfg.get('lab_detached_inbox_id') and not chatwoot_cfg.get('inbox_id'):
+            return {"ok": True, "ignored": True, "reason": "chatwoot_detached", "detail": "chatwoot_detached"}
         if not chatwoot_cfg or chatwoot_cfg.get("enabled") is False:
             return {"ok": False, "detail": "chatwoot_not_enabled"}
 
@@ -606,6 +608,8 @@ class ChatwootBridgeService:
         except RuntimeError:
             return {"ok": False, "detail": "instance_not_found"}
 
+        if chatwoot_cfg.get('lab_detached_inbox_id') and not chatwoot_cfg.get('inbox_id'):
+            return {"ok": True, "ignored": True, "reason": "chatwoot_detached", "detail": "chatwoot_detached"}
         account_id = int(chatwoot_cfg["account_id"])
         payload = self._redirect_consolidated_conversation(db, instance, chatwoot_cfg, payload)
 

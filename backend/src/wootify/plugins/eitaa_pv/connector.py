@@ -252,7 +252,8 @@ class EitaaPvConnector:
         if runtime is None:
             return None
         profile = runtime.client.profile
-        value = getattr(profile, "user_id", None) or getattr(profile, "id", None)
+        user = getattr(profile, "user", None) or {}
+        value = user.get("id") or getattr(profile, "user_id", None) or getattr(profile, "id", None)
         return str(value) if value is not None else None
 
     async def send_text(self, instance: str, chat_id: str, text: str, quoted: Optional[dict[str, Any]] = None, reply_markup: Any = None, *, idempotency_key: Optional[str] = None, before_dispatch: Optional[Callable[[int], Awaitable[None]]] = None) -> dict[str, Any]:

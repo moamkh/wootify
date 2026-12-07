@@ -46,10 +46,11 @@ class ChatwootWebhookService:
         finally:
             await client.close()
 
-    async def configure(self, db: Session, instance_key: str) -> dict[str, Any]:
+    async def configure(self, db: Session, instance_key: str, *, callback_url: str | None = None) -> dict[str, Any]:
         """Create or update the instance webhook with all supported events."""
         runtime, client, account_id, webhook_url = self._resolve(db, instance_key)
         del runtime
+        webhook_url = callback_url or webhook_url
         try:
             webhooks = self._extract_webhooks(await client.list_webhooks(account_id))
             existing = self._find_by_url(webhooks, webhook_url)

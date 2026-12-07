@@ -59,10 +59,20 @@ class BridgeService:
         self._notification_policy = NotificationPolicy(self._status_notify_recent)
         self._bale_pv_sync_workflow = BalePvSyncWorkflow(self)
 
-    async def create_chatwoot_inbox(self, db: Session, instance_key: str) -> dict[str, Any]:
+    async def create_chatwoot_inbox(
+        self,
+        db: Session,
+        instance_key: str,
+        *,
+        chatwoot_override: Optional[dict[str, Any]] = None,
+        allow_name_lookup: bool = True,
+        require_configured_inbox: bool = False,
+        persist: bool = True,
+        callback_url: Optional[str] = None,
+    ) -> dict[str, Any]:
         """Create chatwoot inbox."""
         runtime = self._require_runtime_instance(db, instance_key)
-        chatwoot = runtime.chatwoot
+        chatwoot = dict(chatwoot_override) if chatwoot_override is not None else runtime.chatwoot
         account_id = chatwoot.get('account_id')
         inbox_name = chatwoot.get('inbox_name')
 
@@ -72,6 +82,8 @@ class BridgeService:
         client = self._get_chatwoot_client(chatwoot)
         inboxes = await client.list_inboxes(int(account_id))
         payload = inboxes.get('payload') if isinstance(inboxes, dict) else None
+        if not isinstance(payload, list) and (require_configured_inbox or not allow_name_lookup):
+            raise ValueError('could not verify inboxes in the exact local Chatwoot account')
         existing = None
         if isinstance(payload, list):
             configured_inbox_id = chatwoot.get('inbox_id')
@@ -80,13 +92,17 @@ class BridgeService:
                     (item for item in payload if self._extract_id(item) == int(configured_inbox_id)),
                     None,
                 )
-            if existing is None:
+                if existing is None and require_configured_inbox:
+                    raise ValueError('configured Chatwoot inbox no longer exists in the exact local account')
+            elif allow_name_lookup:
                 existing = next((item for item in payload if item.get('name') == inbox_name), None)
+            elif any(item.get('name') == inbox_name for item in payload):
+                raise ValueError('a different Chatwoot inbox already uses this name')
 
         created = False
         webhook_updated = False
         inbox_obj = existing
-        webhook_url = self._chatwoot_webhook_url(instance_key)
+        webhook_url = callback_url or self._chatwoot_webhook_url(instance_key)
         if not existing:
             inbox_obj = await client.create_inbox(
                 int(account_id),
@@ -104,7 +120,7 @@ class BridgeService:
             )
 
         inbox_id = self._extract_id(inbox_obj) or self._extract_id((inbox_obj or {}).get('payload'))
-        if inbox_id:
+        if inbox_id and persist:
             chatwoot['inbox_id'] = int(inbox_id)
             runtime.instance.chatwoot_config_encrypted = encryptor.encrypt_json(chatwoot)
             db.add(runtime.instance)

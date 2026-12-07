@@ -120,9 +120,15 @@ class ProtobufMessage:
             self._fields.append((field_number, 2, bytes(packed)))
         return self
 
-    def add_packed_int32(self, field_number: int, values: List[int]) -> "ProtobufMessage":
-        """Add a packed repeated int32 field (wire type 2 with packed varints)."""
-        if values:
+    def add_packed_int32(
+        self,
+        field_number: int,
+        values: List[int],
+        *,
+        include_empty: bool = False,
+    ) -> "ProtobufMessage":
+        """Add a packed repeated int32 field, optionally preserving an empty list."""
+        if values or include_empty:
             packed = bytearray()
             for v in values:
                 packed.extend(encode_varint(v))

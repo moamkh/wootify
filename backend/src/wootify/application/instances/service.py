@@ -748,6 +748,7 @@ class InstanceService:
         data = dict(value or {})
         account_id = data.get('account_id')
         inbox_id = data.get('inbox_id')
+        lab_detached_inbox_id = data.get('lab_detached_inbox_id')
         reopen_conversation = data.get('reopen_conversation')
         if reopen_conversation is None:
             reopen_conversation = data.get('reopenConversation')
@@ -782,6 +783,11 @@ class InstanceService:
             'api_access_token': str(data.get('api_access_token') or settings.CHATWOOT_API_TOKEN).strip(),
             'account_id': int(account_id) if account_id is not None and str(account_id).strip() else None,
             'inbox_id': int(inbox_id) if inbox_id is not None and str(inbox_id).strip() else None,
+            'lab_detached_inbox_id': (
+                int(lab_detached_inbox_id)
+                if lab_detached_inbox_id is not None and str(lab_detached_inbox_id).strip()
+                else None
+            ),
             'auto_create': bool(data.get('auto_create', False)),
             'reopen_conversation': self._coerce_bool(reopen_conversation, default=False),
             'reopen_conversation_by_inbox': normalized_overrides,

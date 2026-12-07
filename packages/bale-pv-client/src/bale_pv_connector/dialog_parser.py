@@ -449,6 +449,9 @@ def parse_message_container(data: bytes) -> Optional[Dict[str, Any]]:
     try:
         fields = ProtobufParser(data).parse()
         message_raw = fields.get(4, [None])[0]
+        from .update_parser import _parse_reply_header
+
+        quoted_raw = fields.get(8, [None])[0]
         edited_at_raw = fields.get(12, [None])[0]
         editor_raw = fields.get(13, [None])[0]
         return {
@@ -457,6 +460,7 @@ def parse_message_container(data: bytes) -> Optional[Dict[str, Any]]:
             "date": fields.get(3, [None])[0],
             "state": fields.get(5, [None])[0],
             "message": parse_message_content(message_raw) if message_raw and isinstance(message_raw, bytes) else None,
+            "reply_to": _parse_reply_header(quoted_raw) if isinstance(quoted_raw, bytes) else None,
             "edited_at": _parse_int64_value(edited_at_raw) if edited_at_raw and isinstance(edited_at_raw, bytes) else None,
             "editor_user_id": _parse_int64_value(editor_raw) if editor_raw and isinstance(editor_raw, bytes) else None,
         }

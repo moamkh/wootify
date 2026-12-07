@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 import httpx
 
 from wootify.config import settings
+from wootify.infrastructure.chatwoot import lab_fault
 from wootify.infrastructure.observability.logging import redact_secret, truncate_text
 
 logger = logging.getLogger(__name__)
@@ -161,6 +162,8 @@ class ChatwootClient:
 
         for attempt in range(3):
             try:
+                if lab_fault.blocks(method, path, json_data or data):
+                    raise httpx.ConnectError("Temporary delivery lab connection failure")
                 resp = await self._client.request(
                     method,
                     url,

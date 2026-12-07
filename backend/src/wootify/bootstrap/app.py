@@ -67,6 +67,8 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     application.include_router(api_v1_router)
+    from wootify.presentation.http.routers.lab_delivery import router as lab_delivery_router
+    application.include_router(lab_delivery_router)
     application.include_router(panel_auth_router)
     application.add_exception_handler(RequestValidationError, handle_request_validation_error)
     application.add_exception_handler(Exception, handle_unexpected_exception)

@@ -11,7 +11,7 @@ Methods
 - SendMessage(peer_id, text, reply_to_message_id=None)
 - UpdateMessage(peer_id, message_id, text) → edit message
 - MessageRead(peer_id, max_id) → mark messages as read
-- StopTyping(peer_id) → stop typing indicator
+- StopTyping(peer_id) → stop typing through the Presence service
 """
 
 import logging
@@ -189,8 +189,8 @@ class BaleMessagingClient:
     async def stop_typing(self, peer_id: int, peer_type: int = 1) -> None:
         """Send stop typing indicator (fire-and-forget)."""
         req = StopTypingRequest(peer_id=peer_id, peer_type=peer_type)
-        await self.ws.send_update(
-            service_name=self.SERVICE,
+        await self.ws.send_request(
+            service_name="bale.presence.v1.Presence",
             method="StopTyping",
             payload=req.serialize(),
         )
@@ -221,7 +221,7 @@ class BaleMessagingClient:
         self,
         peer_id: int,
         peer_type: int = 1,
-        date: int = 0,
+        date: int = (1 << 64) - 1,
         limit: int = 50,
         load_mode: int = 2,
     ) -> bytes:

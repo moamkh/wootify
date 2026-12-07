@@ -2147,6 +2147,8 @@ def _instance_matches_chatwoot_inbox(
     chatwoot_value = getattr(row, 'chatwoot', None)
     platform_metadata_value = getattr(row, 'platform_metadata', None)
     chatwoot = chatwoot_value if isinstance(chatwoot_value, dict) else {}
+    if chatwoot.get('lab_detached_inbox_id') and not chatwoot.get('inbox_id'):
+        return False
     platform_metadata = (
         platform_metadata_value if isinstance(platform_metadata_value, dict) else {}
     )
